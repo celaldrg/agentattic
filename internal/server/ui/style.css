@@ -20,6 +20,10 @@ svg{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-lin
 .chips{display:flex;gap:8px;margin-left:auto}
 .chip{font-size:12px;color:var(--muted);background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:4px 11px;white-space:nowrap}
 .chip b{color:var(--text);font-weight:600}
+.chip.safe{border-color:rgba(52,211,153,.3)}
+.chip .ok{color:var(--ok)}
+.rescued{flex-wrap:wrap}.rescued>div{flex:1 1 320px}
+.rescued .restore{margin-left:auto;flex:none;height:30px;align-self:center}
 .chip.rescue{border-color:rgba(251,191,36,.35);color:#fcd34d}
 .chip.rescue b{color:#fde68a}
 .btn{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 13px;border-radius:9px;border:1px solid var(--line2);background:var(--panel2);cursor:pointer;font-size:13px;white-space:nowrap;transition:background .15s,border-color .15s}

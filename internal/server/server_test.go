@@ -159,3 +159,45 @@ func TestStaticAssets(t *testing.T) {
 		}
 	}
 }
+
+func TestRestoreEndpoint(t *testing.T) {
+	s := newServer(t)
+	key := "/api/sessions/claude:s-0001"
+	if w := do(t, s, "POST", key+"/restore", "", csrf); w.Code != http.StatusConflict {
+		t.Fatalf("restore of a live session: %d %s", w.Code, w.Body)
+	}
+	var d struct {
+		Session struct {
+			SourcePath    string `json:"source_path"`
+			SourcePresent bool   `json:"source_present"`
+		}
+		Restorable bool
+	}
+	json.Unmarshal(do(t, s, "GET", key, "", nil).Body.Bytes(), &d)
+	if d.Restorable || d.Session.SourcePath == "" {
+		t.Fatalf("live session must not be restorable: %+v", d)
+	}
+	src := d.Session.SourcePath
+	os.Remove(src)
+	if _, err := s.V.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	json.Unmarshal(do(t, s, "GET", key, "", nil).Body.Bytes(), &d)
+	if !d.Restorable || d.Session.SourcePresent {
+		t.Fatalf("deleted session should be rescued and restorable: %+v", d)
+	}
+	if w := do(t, s, "POST", key+"/restore", "", nil); w.Code != http.StatusForbidden {
+		t.Fatalf("restore without the CSRF header: %d", w.Code)
+	}
+	w := do(t, s, "POST", key+"/restore", "", csrf)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "claude --resume s-0001") {
+		t.Fatalf("restore: %d %s", w.Code, w.Body)
+	}
+	if b, err := os.ReadFile(src); err != nil || !strings.Contains(string(b), "zeppelin") {
+		t.Fatalf("restored file: %v", err)
+	}
+	json.Unmarshal(do(t, s, "GET", key, "", nil).Body.Bytes(), &d)
+	if !d.Session.SourcePresent || d.Restorable {
+		t.Fatalf("restored session should be live again: %+v", d)
+	}
+}

@@ -51,6 +51,7 @@ func New(v *vault.Vault, version string) *Server {
 	s.mux.HandleFunc("POST /api/sessions/{key}/tags", s.addTag)
 	s.mux.HandleFunc("DELETE /api/sessions/{key}/tags/{tag}", s.removeTag)
 	s.mux.HandleFunc("POST /api/sessions/{key}/star", s.star)
+	s.mux.HandleFunc("POST /api/sessions/{key}/restore", s.restore)
 	s.mux.HandleFunc("POST /api/sync", s.sync)
 	return s
 }
@@ -203,8 +204,9 @@ func (s *Server) session(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	raw := s.V.RawPath(row.VaultPath)
+	restorable := !row.SourcePresent && row.SourcePath != "" && s.V.Restorable(row.VaultPath)
 	row.VaultPath = ""
-	writeJSON(w, 200, map[string]any{"session": row, "messages": msgs, "resume": resume, "masked": masked, "raw_path": raw})
+	writeJSON(w, 200, map[string]any{"session": row, "messages": msgs, "resume": resume, "masked": masked, "raw_path": raw, "restorable": restorable})
 }
 
 func (s *Server) export(w http.ResponseWriter, r *http.Request) {
@@ -280,6 +282,38 @@ func (s *Server) star(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]bool{"starred": body.Starred})
+}
+
+// restore writes a rescued session back to the agent's folder (never over an
+// existing file) and rescans, so the agent can resume it again.
+func (s *Server) restore(w http.ResponseWriter, r *http.Request) {
+	row, _, resume, err := s.load(r)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if row.SourcePresent {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": vault.ErrSourceExists.Error()})
+		return
+	}
+	switch err := s.V.Restore(row.VaultPath, row.SourcePath); {
+	case errors.Is(err, vault.ErrSourceExists):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		return
+	case errors.Is(err, vault.ErrNotRestorable):
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+		return
+	case err != nil:
+		fail(w, err)
+		return
+	}
+	rep, err := s.V.Sync()
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	s.NoteSync(rep)
+	writeJSON(w, 200, map[string]any{"restored": true, "resume": resume})
 }
 
 func (s *Server) sync(w http.ResponseWriter, r *http.Request) {

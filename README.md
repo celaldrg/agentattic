@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/media/agentattic-banner.webp" alt="agentattic: keep every coding-agent session, search all of them in seconds" width="100%">
+  <img src="docs/media/agentattic-banner.webp" alt="agentattic: back up coding-agent sessions before they are deleted, keep the ones already deleted, restore them so the agent can resume" width="100%">
 </p>
 
 <p align="center">
@@ -9,12 +9,18 @@
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-f59e0b"></a>
 </p>
 
-**agentattic** backs up your Claude Code, Codex CLI, Gemini CLI and Cursor sessions *before the agents delete them*, and gives you one fast, local place to search, replay, tag, export and resume every conversation you have ever had with a coding agent.
+**agentattic is a backup and undelete tool for coding-agent sessions.** Claude Code deletes transcripts after 30 days by default, silently. agentattic copies every Claude Code, Codex CLI, Gemini CLI and Cursor session into a local vault the moment it is written, keeps it after the agent deletes the original, and puts it back so the agent can resume it.
+
+* 🛟 **Back up before deletion.** A read-only watcher copies each transcript as it grows, keeps earlier versions if a file is rewritten, and never touches the agent's files.
+* 🧷 **Keep what was already deleted.** When the original disappears, the session is marked **rescued** and stays complete in your attic.
+* ↩️ **Restore and resume.** One click (or `agentattic restore <id>`) writes the transcript back to the agent's folder, never over an existing file, so `claude --resume`, `codex resume` or `gemini --resume` works again.
+
+Because everything is in one place, you also get full-text search, replay, tags and Markdown/JSON export across agents.
 
 One static binary. No account, no cloud, no telemetry: it never opens a network connection except the UI on `127.0.0.1`.
 
 <p align="center">
-  <img src="docs/media/demo.gif" alt="Searching sessions across agents, opening a rescued session and replaying it" width="100%">
+  <img src="docs/media/demo.gif" alt="Backing up, opening a session Claude Code deleted, restoring it and copying the resume command" width="100%">
 </p>
 
 ## Why
@@ -25,20 +31,21 @@ Your agent sessions hold the reasoning behind your code: why a fix works, which 
   * [anthropics/claude-code#59248](https://github.com/anthropics/claude-code/issues/59248): *Silent retention cleanup deletes session transcripts with no warning, opt-in, or recovery* (open, 50 👍, 72 comments)
   * [anthropics/claude-code#62476](https://github.com/anthropics/claude-code/issues/62476): *Claude Code silently deletes conversation transcripts after 30 days by default* (open, 39 👍)
   * [#103323](https://github.com/anthropics/claude-code/issues/103323), [#111673](https://github.com/anthropics/claude-code/issues/111673), [#109897](https://github.com/anthropics/claude-code/issues/109897): bursts of sessions deleted well inside the 30-day window
-* **There is no way to search across sessions**, let alone across agents. Requests for history search and export keep coming up: [openai/codex#2622](https://github.com/openai/codex/issues/2622) (32 👍), [openai/codex#13267](https://github.com/openai/codex/issues/13267), [anthropics/claude-code#13714](https://github.com/anthropics/claude-code/issues/13714), [#39587](https://github.com/anthropics/claude-code/issues/39587), [#64575](https://github.com/anthropics/claude-code/issues/64575).
+* **Deleted means gone.** Claude Code has no recycle bin for sessions: once the file is removed, `--resume` has nothing to open. Requests for history, export and recovery keep coming up: [openai/codex#2622](https://github.com/openai/codex/issues/2622) (32 👍), [openai/codex#13267](https://github.com/openai/codex/issues/13267), [anthropics/claude-code#13714](https://github.com/anthropics/claude-code/issues/13714), [#39587](https://github.com/anthropics/claude-code/issues/39587), [#64575](https://github.com/anthropics/claude-code/issues/64575).
 * Most developers now use **more than one agent**. Their history lives in three formats in three hidden folders.
 
-agentattic fixes all three: it copies every transcript into an append-only vault the moment it appears, indexes it with SQLite FTS5, and keeps it after the agent forgets it.
+agentattic copies every transcript into an append-only vault the moment it appears, keeps it after the agent forgets it, can hand it back to the agent, and indexes it with SQLite FTS5 so you can find it again.
 
 ## Features
 
 | | |
 |---|---|
-| 🛟 **Rescue before deletion** | Watches agent folders and copies each session as it is written. When the agent deletes the original, the session is marked **rescued** and stays fully searchable. |
+| 🛟 **Back up before deletion** | Watches agent folders and copies each session as it is written, read-only. Rewritten files keep their earlier versions as `.v1`, `.v2`. |
+| 🧷 **Rescued sessions** | When the agent deletes the original, the session is marked **rescued**, counted in the header and kept complete. `agentattic doctor` shows which Claude sessions are due for cleanup and whether they are already backed up. |
+| ↩️ **Restore and resume** | **Restore** in the UI or `agentattic restore` writes a rescued transcript back where the agent expects it (never over an existing file). One click copies the exact `claude --resume` / `codex resume` / `gemini --resume` / `cursor-agent --resume` command. |
 | 🔎 **Search everything** | Full-text search over every prompt, reply, tool call and tool output across all agents, ranked with BM25, with highlighted snippets. Typing a word finds it in ~15 ms on 2,400 sessions. |
 | 🗂 **Timeline and filters** | 90-day activity chart, filters by agent, project, tag, starred and rescued. |
 | ▶️ **Replay** | Session view with collapsible tool calls, results and reasoning, plus a step-by-step replay. |
-| ↩️ **Resume and restore** | One click copies the exact `claude --resume` / `codex resume` / `gemini --resume` / `cursor-agent --resume` command. `agentattic restore` puts a deleted session back so the agent can resume it again. |
 | 🏷 **Tags and stars** | Organise sessions the way you think about them. |
 | 📤 **Export** | Markdown or JSON, one session or all of them, with optional secret masking that is safe to paste into an issue. |
 | 🕶 **Mask secrets** | Toggle masking of API keys, tokens, JWTs, private keys, URL passwords and e-mail addresses in the UI and exports. |
@@ -46,8 +53,8 @@ agentattic fixes all three: it copies every transcript into an append-only vault
 
 ## Screenshots
 
+<p align="center"><img src="docs/media/ui-rescued.webp" alt="A session Claude Code deleted, still available in agentattic with a Restore button" width="100%"></p>
 <p align="center"><img src="docs/media/ui-search.webp" alt="Full-text search across Claude Code, Codex, Gemini CLI and Cursor sessions" width="100%"></p>
-<p align="center"><img src="docs/media/ui-rescued.webp" alt="A session Claude Code deleted, still available in agentattic" width="100%"></p>
 
 <details>
 <summary>Terminal</summary>

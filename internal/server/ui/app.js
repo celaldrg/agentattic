@@ -28,6 +28,7 @@
     s.setAttribute("viewBox", "0 0 24 24"); s.innerHTML = path; return s;
   }
   var ICON = {
+    restore: '<path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 4v5h5"/>',
     copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>',
     down: '<path d="M12 4v11m0 0-4-4m4 4 4-4M5 20h14"/>',
     star: '<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>',
@@ -137,9 +138,9 @@
       var s = j.stats, c = $("chips");
       c.textContent = "";
       add(c, [
-        el("span", { class: "chip" }, el("b", { text: fmtN(s.sessions) }), " sessions"),
-        el("span", { class: "chip" }, el("b", { text: fmtN(s.messages) }), " messages"),
-        el("span", { class: "chip rescue", title: "Sessions whose original file the agent has deleted; only your attic still has them" }, el("b", { text: fmtN(s.rescued) }), " rescued")
+        el("span", { class: "chip safe", title: "Sessions copied into your attic: safe from agent cleanup" }, el("span", { class: "ok", text: "● " }), el("b", { text: fmtN(s.sessions) }), " backed up"),
+        el("span", { class: "chip rescue", title: "Sessions whose original file the agent has deleted; only your attic still has them" }, el("b", { text: fmtN(s.rescued) }), " rescued"),
+        j.last_sync ? el("span", { class: "chip", title: "Last backup pass" }, "last backup ", el("b", { text: ago(j.last_sync.at) })) : null
       ]);
       var info = j.info || {}, l = $("local");
       l.textContent = "";
@@ -362,7 +363,13 @@
     d.appendChild(head);
     if (!s.source_present) {
       add(d, el("div", { class: "rescued" }, svg(ICON.shield), el("div", null, el("b", { text: "Rescued. " }),
-        agentName(s.agent) + " deleted the original transcript" + (s.gone_at ? " on " + new Date(s.gone_at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "") + ". This copy now lives only in your attic. ", j.resume ? el("span", null, "To resume it in the agent, run ", el("code", { text: "agentattic restore " + s.id.slice(0, 8) }), " first.") : "You can read and export it here; it cannot be written back into the app's database.")));
+        agentName(s.agent) + " deleted the original transcript" + (s.gone_at ? " on " + new Date(s.gone_at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "") + ". This copy now lives only in your attic. ", j.restorable ? el("span", null, "Restore it and ", agentName(s.agent), " can resume it again (or run ", el("code", { text: "agentattic restore " + s.id.slice(0, 8) }), ").") : "You can read and export it here; it cannot be written back into the app's database."),
+        j.restorable ? el("button", { class: "btn primary restore", title: "Write the transcript back to the agent's folder. Never overwrites an existing file.", onclick: function () {
+          post(keyPath + "/restore").then(function () {
+            toast("Restored for " + agentName(s.agent) + " · resume it with Copy resume");
+            return Promise.all([loadDetail(s.key), loadList(), loadStats(), loadFacets()]);
+          }).catch(function (e) { toast(e.message); });
+        } }, svg(ICON.restore), "Restore for " + agentName(s.agent)) : null));
     }
     var box = el("div", { class: "msgs", id: "msgs" });
     var hitNode = null;
@@ -414,7 +421,7 @@
   function syncNow() {
     var b = $("sync"); b.classList.add("spin"); b.disabled = true;
     post("/api/sync").then(function (r) {
-      toast("Backed up · " + r.copied + " new copies · " + r.indexed + " indexed");
+      toast("Backed up · " + r.copied + " new copies" + (r.gone ? " · " + r.gone + " newly rescued" : "") + " · " + r.indexed + " indexed");
       return Promise.all([loadStats(), loadFacets(), refresh()]);
     }).catch(function (e) { toast(e.message); }).then(function () { b.classList.remove("spin"); b.disabled = false; });
   }
