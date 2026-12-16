@@ -207,12 +207,12 @@
     var ns = "http://www.w3.org/2000/svg";
     var s = document.createElementNS(ns, "svg");
     s.setAttribute("viewBox", "0 0 " + W + " " + H); s.setAttribute("preserveAspectRatio", "none");
-    var colors = { claude: "#f0905a", codex: "#38bdf8", gemini: "#a78bfa" };
+    var colors = { claude: "#f0905a", codex: "#38bdf8", gemini: "#a78bfa", cursor: "#f472b6" };
     list.forEach(function (d, i) {
       var x = i * bw;
       if (state.day === d.day) { var hi = document.createElementNS(ns, "rect"); hi.setAttribute("class", "sel"); hi.setAttribute("x", x); hi.setAttribute("y", 0); hi.setAttribute("width", bw); hi.setAttribute("height", H); s.appendChild(hi); }
       var y = H;
-      ["claude", "codex", "gemini"].concat(Object.keys(d.agents).filter(function (a) { return !colors[a]; })).forEach(function (a) {
+      ["claude", "codex", "gemini", "cursor"].concat(Object.keys(d.agents).filter(function (a) { return !colors[a]; })).forEach(function (a) {
         var n = d.agents[a]; if (!n) return;
         var h = Math.max(2, (n / max) * (H - 4));
         y -= h;
@@ -252,7 +252,7 @@
     if (!cache.rows.length) {
       if (cache.stats && cache.stats.stats.sessions === 0) {
         add(l, el("div", { class: "empty" }, el("img", { src: "logo.svg", width: 48, height: 48, alt: "" }), el("h2", { text: "Your attic is empty" }),
-          el("p", null, "agentattic watches ", el("code", { text: "~/.claude/projects" }), ", ", el("code", { text: "~/.codex/sessions" }), " and ", el("code", { text: "~/.gemini/tmp" }), ". Run a coding agent once, then press Back up now.")));
+          el("p", null, "agentattic watches ", el("code", { text: "~/.claude/projects" }), ", ", el("code", { text: "~/.codex/sessions" }), ", ", el("code", { text: "~/.gemini/tmp" }), " and Cursor's chat database. Run a coding agent once, then press Back up now.")));
       } else add(l, el("div", { class: "empty" }, el("h2", { text: "Nothing matches" }), el("p", { text: "Try fewer words, another agent, or clear the filters." })));
       return;
     }
@@ -334,7 +334,7 @@
     var head = el("div", { class: "dhead" },
       el("h1", { text: s.title || "Untitled session" }),
       el("div", { class: "meta" },
-        el("span", null, el("span", { class: "pill " + s.agent, text: agentName(s.agent) })),
+        el("span", null, el("span", { class: "pill " + s.agent, text: s.agent === "cursor" && s.version ? s.version : agentName(s.agent) })),
         el("span", { class: "mono", title: short(s.project) }, el("b", { text: "project" }), short(s.project) || "—"),
         s.branch ? el("span", { class: "mono" }, el("b", { text: "branch" }), s.branch) : null,
         s.model ? el("span", { class: "mono" }, el("b", { text: "model" }), s.model) : null,
@@ -343,7 +343,8 @@
         el("span", null, el("b", { text: "turns" }), plural(s.user_messages, "prompt") + " · " + plural(s.tool_calls, "tool call"))),
       el("div", { class: "actions" },
         j.resume ? el("div", { class: "resume" }, el("code", { text: short(j.resume) }),
-          el("button", { class: "btn primary", onclick: function () { copy(j.resume, "Resume command copied"); } }, svg(ICON.copy), "Copy resume")) : null,
+          el("button", { class: "btn primary", onclick: function () { copy(j.resume, "Resume command copied"); } }, svg(ICON.copy), "Copy resume")) :
+          el("span", { class: "noresume", text: "Reopen in " + agentName(s.agent) + " chat history", title: "This session has no terminal resume command" }),
         exportMenu,
         el("button", { class: "btn" + (s.starred ? " on" : ""), title: "Star", onclick: function () {
           post(keyPath + "/star", { starred: !s.starred }).then(function () { return Promise.all([loadDetail(s.key), loadList()]); });
@@ -361,7 +362,7 @@
     d.appendChild(head);
     if (!s.source_present) {
       add(d, el("div", { class: "rescued" }, svg(ICON.shield), el("div", null, el("b", { text: "Rescued. " }),
-        agentName(s.agent) + " deleted the original transcript" + (s.gone_at ? " on " + new Date(s.gone_at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "") + ". This copy now lives only in your attic. To resume it in the agent, run ", el("code", { text: "agentattic restore " + s.id.slice(0, 8) }), " first.")));
+        agentName(s.agent) + " deleted the original transcript" + (s.gone_at ? " on " + new Date(s.gone_at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "") + ". This copy now lives only in your attic. ", j.resume ? el("span", null, "To resume it in the agent, run ", el("code", { text: "agentattic restore " + s.id.slice(0, 8) }), " first.") : "You can read and export it here; it cannot be written back into the app's database.")));
     }
     var box = el("div", { class: "msgs", id: "msgs" });
     var hitNode = null;

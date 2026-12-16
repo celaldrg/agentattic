@@ -295,7 +295,7 @@ func cmdWatch(g globals, args []string, stdout, stderr io.Writer) error {
 
 func cmdSearch(g globals, args []string, stdout io.Writer) error {
 	fs := newFlags("search")
-	agent := fs.String("agent", "", "only this agent (claude, codex, gemini)")
+	agent := fs.String("agent", "", "only this agent (claude, codex, gemini, cursor)")
 	project := fs.String("project", "", "only sessions whose project path equals this")
 	limit := fs.Int("limit", 20, "max results")
 	asJSON := fs.Bool("json", false, "JSON output")
@@ -370,7 +370,7 @@ func load(g globals, ref string) (*vault.Vault, *store.SessionRow, []model.Messa
 }
 
 func resumeOf(r *store.SessionRow) string {
-	return agents.Resume(&model.Session{Agent: r.Agent, ID: r.ID, Project: r.Project})
+	return agents.Resume(&model.Session{Agent: r.Agent, ID: r.ID, Project: r.Project, Version: r.Version})
 }
 
 func cmdShow(g globals, args []string, stdout io.Writer) error {
@@ -478,7 +478,11 @@ func cmdResume(g globals, args []string, stdout io.Writer) error {
 		return err
 	}
 	defer v.Close()
-	fmt.Fprintln(stdout, resumeOf(row))
+	cmd := resumeOf(row)
+	if cmd == "" {
+		return fmt.Errorf("%s sessions cannot be resumed from a terminal; open it in the app, or read it with 'agentattic show %s'", row.Version, row.ID[:min(8, len(row.ID))])
+	}
+	fmt.Fprintln(stdout, cmd)
 	if !row.SourcePresent {
 		fmt.Fprintln(os.Stderr, "note: the agent deleted this transcript; run 'agentattic restore "+row.ID+"' first")
 	}
@@ -560,32 +564,57 @@ func cmdStats(g globals, args []string, stdout io.Writer) error {
 
 func cmdDoctor(g globals, stdout io.Writer) error {
 	fmt.Fprintf(stdout, "agentattic %s\nhome   %s\nvault  %s\n\n", version, g.home, g.data)
+	type drow struct{ mark, name, path, info string }
+	var found []drow
 	for _, a := range agents.All() {
 		for _, r := range a.Roots(g.home) {
 			n, oldest := 0, time.Time{}
-			if info, err := os.Stat(r.Path); err == nil && info.IsDir() {
-				filepath.WalkDir(r.Path, func(p string, d os.DirEntry, err error) error {
-					if err != nil || d.IsDir() {
-						return nil
-					}
-					rel, _ := filepath.Rel(r.Path, p)
-					if a.Classify(filepath.ToSlash(rel)) == agents.Index {
-						n++
-						if fi, err := d.Info(); err == nil && (oldest.IsZero() || fi.ModTime().Before(oldest)) {
-							oldest = fi.ModTime()
-						}
-					}
+			info, err := os.Stat(r.Path)
+			if err != nil || !info.IsDir() {
+				found = append(found, drow{"·", rootName(a, r), r.Path, "not found"})
+				continue
+			}
+			filepath.WalkDir(r.Path, func(p string, d os.DirEntry, err error) error {
+				if err != nil || d.IsDir() {
 					return nil
-				})
-				fmt.Fprintf(stdout, "✓ %-12s %-48s %d sessions", a.DisplayName(), r.Path, n)
-				if !oldest.IsZero() {
-					fmt.Fprintf(stdout, ", oldest %s", oldest.Format("2006-01-02"))
 				}
-				fmt.Fprintln(stdout)
-			} else {
-				fmt.Fprintf(stdout, "· %-12s %-48s not found\n", a.DisplayName(), r.Path)
+				rel, _ := filepath.Rel(r.Path, p)
+				if a.Classify(filepath.ToSlash(rel)) == agents.Index {
+					n++
+					if fi, err := d.Info(); err == nil && (oldest.IsZero() || fi.ModTime().Before(oldest)) {
+						oldest = fi.ModTime()
+					}
+				}
+				return nil
+			})
+			s := fmt.Sprintf("%d sessions", n)
+			if !oldest.IsZero() {
+				s += ", oldest " + oldest.Format("2006-01-02")
+			}
+			found = append(found, drow{"✓", rootName(a, r), r.Path, s})
+		}
+		if sn, ok := a.(agents.Snapshotter); ok {
+			for _, src := range sn.SnapshotSources(g.home) {
+				name := a.DisplayName() + " " + strings.ToUpper(src.Label)
+				if _, err := os.Stat(src.Path); err != nil {
+					found = append(found, drow{"·", name, src.Path, "not found"})
+					continue
+				}
+				snaps, err := sn.Snapshots(src)
+				if err != nil {
+					found = append(found, drow{"✗", name, src.Path, "unreadable: " + err.Error()})
+					continue
+				}
+				found = append(found, drow{"✓", name, src.Path, fmt.Sprintf("%d sessions (experimental)", len(snaps))})
 			}
 		}
+	}
+	w := 0
+	for _, r := range found {
+		w = max(w, len([]rune(r.path)))
+	}
+	for _, r := range found {
+		fmt.Fprintf(stdout, "%s %-12s %-*s  %s\n", r.mark, r.name, w, r.path, r.info)
 	}
 	days, explicit := config.ClaudeRetentionDays(g.home)
 	src := "default"
@@ -709,4 +738,12 @@ func cmdDemo(args []string, stdout io.Writer) error {
 	fmt.Fprintf(stdout, "created %d synthetic sessions; simulated Claude Code deleting %d older than 30 days (%d rescued)\n\ntry it:\n  agentattic --home %s --data %s serve\n",
 		len(sessions), deleted, rep.Gone, agents.ShellQuote(home), agents.ShellQuote(data))
 	return nil
+}
+
+// rootName labels a scanned folder in doctor output.
+func rootName(a agents.Adapter, r agents.Root) string {
+	if a.Name() == "cursor" {
+		return "Cursor Agent"
+	}
+	return a.DisplayName()
 }

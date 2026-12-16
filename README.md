@@ -9,7 +9,7 @@
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-f59e0b"></a>
 </p>
 
-**agentattic** backs up your Claude Code, Codex CLI and Gemini CLI sessions *before the agents delete them*, and gives you one fast, local place to search, replay, tag, export and resume every conversation you have ever had with a coding agent.
+**agentattic** backs up your Claude Code, Codex CLI, Gemini CLI and Cursor sessions *before the agents delete them*, and gives you one fast, local place to search, replay, tag, export and resume every conversation you have ever had with a coding agent.
 
 One static binary. No account, no cloud, no telemetry: it never opens a network connection except the UI on `127.0.0.1`.
 
@@ -38,7 +38,7 @@ agentattic fixes all three: it copies every transcript into an append-only vault
 | 🔎 **Search everything** | Full-text search over every prompt, reply, tool call and tool output across all agents, ranked with BM25, with highlighted snippets. Typing a word finds it in ~15 ms on 2,400 sessions. |
 | 🗂 **Timeline and filters** | 90-day activity chart, filters by agent, project, tag, starred and rescued. |
 | ▶️ **Replay** | Session view with collapsible tool calls, results and reasoning, plus a step-by-step replay. |
-| ↩️ **Resume and restore** | One click copies the exact `claude --resume` / `codex resume` / `gemini --resume` command. `agentattic restore` puts a deleted session back so the agent can resume it again. |
+| ↩️ **Resume and restore** | One click copies the exact `claude --resume` / `codex resume` / `gemini --resume` / `cursor-agent --resume` command. `agentattic restore` puts a deleted session back so the agent can resume it again. |
 | 🏷 **Tags and stars** | Organise sessions the way you think about them. |
 | 📤 **Export** | Markdown or JSON, one session or all of them, with optional secret masking that is safe to paste into an issue. |
 | 🕶 **Mask secrets** | Toggle masking of API keys, tokens, JWTs, private keys, URL passwords and e-mail addresses in the UI and exports. |
@@ -46,7 +46,7 @@ agentattic fixes all three: it copies every transcript into an append-only vault
 
 ## Screenshots
 
-<p align="center"><img src="docs/media/ui-search.webp" alt="Full-text search across Claude Code, Codex and Gemini CLI sessions" width="100%"></p>
+<p align="center"><img src="docs/media/ui-search.webp" alt="Full-text search across Claude Code, Codex, Gemini CLI and Cursor sessions" width="100%"></p>
 <p align="center"><img src="docs/media/ui-rescued.webp" alt="A session Claude Code deleted, still available in agentattic" width="100%"></p>
 
 <details>
@@ -75,6 +75,8 @@ curl -fsSL https://raw.githubusercontent.com/celaldrg/agentattic/main/install.sh
 
 The script downloads the release archive for your OS and CPU, verifies its SHA-256 checksum and installs to `~/.local/bin`. Read it first if you like; it is short.
 
+Set `AGENTATTIC_VERSION=v0.1.0` to pin a release or `BIN_DIR` to install elsewhere. On Windows, unzip `agentattic_<version>_windows_amd64.zip` from the releases page and put `agentattic.exe` on your `PATH`, or run `go install github.com/celaldrg/agentattic/cmd/agentattic@latest`.
+
 ## Quick start
 
 ```sh
@@ -101,8 +103,20 @@ agentattic --home /tmp/attic-demo/home --data /tmp/attic-demo/vault serve
 | Claude Code | `~/.claude/projects/*/<id>.jsonl` (honours `CLAUDE_CONFIG_DIR`); subagent logs are backed up too | `claude --resume <id>` |
 | Codex CLI | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` and `archived_sessions` (honours `CODEX_HOME`); current and legacy formats | `codex resume <id>` |
 | Gemini CLI | `~/.gemini/tmp/<project>/chats/session-*.json` | `gemini --resume <id>` |
+| Cursor IDE chats *(experimental)* | `state.vscdb` in Cursor's `User/globalStorage`: `~/.config/Cursor` (Linux), `~/Library/Application Support/Cursor` (macOS), `%APPDATA%\Cursor` (Windows); read-only | none: reopen from Cursor's chat history |
+| Cursor Agent CLI *(experimental)* | `~/.cursor/projects/<workspace>/agent-transcripts/<id>.jsonl` or `.txt`; subagent logs are backed up too | `cursor-agent --resume <id>` |
 
-Adding an agent is one file implementing a five-method `Adapter` interface; see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Cursor, OpenCode and Aider are next on the roadmap.
+Claude Code, Codex and Gemini keep their data under your home folder on every OS (`%USERPROFILE%\.claude` and so on on Windows), and resume commands use PowerShell syntax when the project lives on a Windows path.
+
+**About Cursor.** Cursor does not write one file per chat. IDE chats live as JSON values inside a SQLite key-value table (`cursorDiskKV`: one `composerData:<id>` row per chat plus one `bubbleId:<chat>:<turn>` row per turn). The format is undocumented and has changed between Cursor releases. agentattic opens the database read-only inside one transaction, copies each chat into a self-contained JSON snapshot in the vault (turns kept verbatim, so a later parser can re-read them) and indexes that. A chat Cursor deletes is kept as rescued, but it cannot be written back into Cursor's database. Cursor support is marked experimental until it has been checked against more Cursor versions.
+
+Adding an agent is one file implementing a five-method `Adapter` interface; see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+### Roadmap
+
+* OpenCode and Aider adapters.
+* Cursor: per-workspace chat metadata (`workspaceStorage`) for very old Cursor versions that did not record the workspace inside the chat.
+* A signed Windows installer; for now use the release zip or `go install`.
 
 ## Command line
 
@@ -132,12 +146,12 @@ Sessions can be referred to by full key (`claude:<id>`), ID, or any unique ID pr
 ```text
  ~/.claude/projects ─┐                      ┌───────────── vault (0700) ─────────────┐
  ~/.codex/sessions  ─┼─► scanner (stat) ──► │ raw/<agent>/…   byte-exact copies       │
- ~/.gemini/tmp      ─┘   read-only, every   │                 + .vN on rewrite        │
-                         10 s; reads a file │ index.db        SQLite + FTS5 catalogue │
+ ~/.gemini/tmp      ─┤   read-only, every   │                 + .vN on rewrite        │
+ Cursor state.vscdb ─┘   10 s; reads a file │ index.db        SQLite + FTS5 catalogue │
                          only if size/mtime └───────────────┬────────────────────────┘
                          changed                            │
                     adapters normalise ─────────────────────┘
-                    Claude / Codex / Gemini        127.0.0.1 UI · CLI · Markdown/JSON
+                    Claude/Codex/Gemini/Cursor     127.0.0.1 UI · CLI · Markdown/JSON
 ```
 
 * **The raw copy is the source of truth.** The index can always be rebuilt from it (`agentattic reindex`), so parser improvements apply to sessions the agent deleted long ago.

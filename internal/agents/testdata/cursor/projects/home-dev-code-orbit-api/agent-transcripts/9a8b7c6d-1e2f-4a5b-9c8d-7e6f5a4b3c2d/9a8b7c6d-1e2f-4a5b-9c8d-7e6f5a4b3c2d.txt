@@ -1,0 +1,4 @@
+user:
+<user_query>
+Rename the flaky checkout test and mark it quarantined.
+</user_query>

@@ -34,6 +34,13 @@ type Vault struct {
 	// Adapters to scan; nil means all registered adapters.
 	Adapters []agents.Adapter
 	mu       sync.Mutex
+	// snapshot sources unchanged since the last pass are not re-read
+	snaps map[string]snapState
+}
+
+type snapState struct {
+	sig string
+	vps []string
 }
 
 // Open opens or creates a vault in dir, scanning agent folders under home.
@@ -113,6 +120,9 @@ func (v *Vault) Sync() (Report, error) {
 				}
 				rel = filepath.ToSlash(rel)
 				class := a.Classify(rel)
+				if pc, ok := a.(agents.PathClassifier); ok {
+					class = pc.ClassifyPath(root, rel)
+				}
 				if class == agents.Ignore {
 					return nil
 				}
@@ -127,6 +137,14 @@ func (v *Vault) Sync() (Report, error) {
 			if err != nil {
 				agentOK = false
 				rep.Errors = append(rep.Errors, err.Error())
+			}
+		}
+		if sn, ok := a.(agents.Snapshotter); ok {
+			for _, src := range sn.SnapshotSources(v.Home) {
+				if err := v.syncSnapshots(a, sn, src, seen, &rep); err != nil {
+					agentOK = false
+					rep.Errors = append(rep.Errors, fmt.Sprintf("%s: %v", a.Name()+"/"+src.Label, err))
+				}
 			}
 		}
 		if agentOK {
@@ -170,6 +188,13 @@ func (v *Vault) syncFile(a agents.Adapter, class agents.Class, src, vp string, r
 	if err != nil {
 		return err
 	}
+	return v.ingest(a, class, rec, src, vp, data, mt, rep)
+}
+
+// ingest stores one source document in the vault and indexes it.
+func (v *Vault) ingest(a agents.Adapter, class agents.Class, rec *store.FileRecord, src, vp string, data []byte, mt int64, rep *Report) error {
+	dst := v.rawPath(vp)
+	size := int64(len(data))
 	sum := sha256.Sum256(data)
 	hexsum := hex.EncodeToString(sum[:])
 	versions := 0
@@ -194,11 +219,11 @@ func (v *Vault) syncFile(a agents.Adapter, class agents.Class, src, vp string, r
 		sess, perr := a.Parse(src, data)
 		if perr != nil {
 			// still record the file so the raw copy is tracked
-			_ = v.Store.PutFile(store.FileRecord{VaultPath: vp, Agent: a.Name(), SourcePath: src, Size: info.Size(), MtimeNS: mt, SHA256: hexsum, Versions: versions})
+			_ = v.Store.PutFile(store.FileRecord{VaultPath: vp, Agent: a.Name(), SourcePath: src, Size: size, MtimeNS: mt, SHA256: hexsum, Versions: versions})
 			return fmt.Errorf("parse: %w", perr)
 		}
 		if sess.UpdatedAt.IsZero() {
-			sess.UpdatedAt = info.ModTime().UTC()
+			sess.UpdatedAt = time.Unix(0, mt).UTC()
 		}
 		if sess.StartedAt.IsZero() {
 			sess.StartedAt = sess.UpdatedAt
@@ -209,7 +234,85 @@ func (v *Vault) syncFile(a agents.Adapter, class agents.Class, src, vp string, r
 		key = sess.Key()
 		rep.Indexed++
 	}
-	return v.Store.PutFile(store.FileRecord{VaultPath: vp, Agent: a.Name(), SourcePath: src, Size: info.Size(), MtimeNS: mt, SHA256: hexsum, SessionKey: key, Versions: versions})
+	return v.Store.PutFile(store.FileRecord{VaultPath: vp, Agent: a.Name(), SourcePath: src, Size: size, MtimeNS: mt, SHA256: hexsum, SessionKey: key, Versions: versions})
+}
+
+// syncSnapshots extracts sessions from a database source (Cursor's
+// state.vscdb). The database is re-read only when it or its WAL changed.
+func (v *Vault) syncSnapshots(a agents.Adapter, sn agents.Snapshotter, src agents.SnapshotSource, seen map[string]bool, rep *Report) error {
+	if _, err := os.Stat(src.Path); err != nil {
+		return nil // not installed
+	}
+	sig := ""
+	for _, w := range src.Watch {
+		if fi, err := os.Stat(w); err == nil {
+			sig += fmt.Sprintf("%s:%d:%d;", filepath.Base(w), fi.Size(), fi.ModTime().UnixNano())
+		}
+	}
+	if v.snaps == nil {
+		v.snaps = map[string]snapState{}
+	}
+	if st, ok := v.snaps[src.Path]; ok && st.sig == sig {
+		for _, vp := range st.vps {
+			seen[vp] = true
+		}
+		rep.Unchanged += len(st.vps)
+		return nil
+	}
+	snaps, err := sn.Snapshots(src)
+	if err != nil {
+		return err
+	}
+	st := snapState{sig: sig}
+	for _, s := range snaps {
+		vp := a.Name() + "/" + src.Label + "/" + s.Rel
+		seen[vp] = true
+		st.vps = append(st.vps, vp)
+		rep.Scanned++
+		class := a.Classify(s.Rel)
+		if class == agents.Ignore {
+			continue
+		}
+		rec, err := v.Store.File(vp)
+		if err != nil {
+			return err
+		}
+		mt := s.ModTime.UnixNano()
+		if rec != nil && rec.Size == int64(len(s.Data)) && rec.MtimeNS == mt && rec.SourcePresent {
+			if _, err := os.Stat(v.rawPath(vp)); err == nil {
+				rep.Unchanged++
+				continue
+			}
+		}
+		if err := v.ingest(a, class, rec, s.Source, vp, s.Data, mt, rep); err != nil {
+			rep.Errors = append(rep.Errors, fmt.Sprintf("%s: %v", vp, err))
+		}
+	}
+	v.snaps[src.Path] = st
+	return nil
+}
+
+// ErrNotRestorable is returned for sessions extracted from a database.
+var ErrNotRestorable = errors.New("this session was extracted from an application database and cannot be written back; open the backup with 'agentattic show' or 'export' instead")
+
+// Restorable reports whether a vault path can be written back to its source.
+func (v *Vault) Restorable(vaultPath string) bool {
+	parts := strings.SplitN(vaultPath, "/", 3)
+	if len(parts) < 3 {
+		return true
+	}
+	a, ok := agents.Get(parts[0])
+	if !ok {
+		return true
+	}
+	if sn, ok := a.(agents.Snapshotter); ok {
+		for _, src := range sn.SnapshotSources(v.Home) {
+			if src.Label == parts[1] {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // store writes data to dst. If dst holds content that data does not extend,
@@ -319,6 +422,9 @@ var ErrSourceExists = errors.New("the agent's original file still exists; nothin
 func (v *Vault) Restore(vaultPath, sourcePath string) error {
 	if sourcePath == "" {
 		return errors.New("unknown original location")
+	}
+	if !v.Restorable(vaultPath) {
+		return ErrNotRestorable
 	}
 	data, err := os.ReadFile(v.rawPath(vaultPath))
 	if err != nil {

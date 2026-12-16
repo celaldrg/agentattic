@@ -103,3 +103,39 @@ func TestCLIErrors(t *testing.T) {
 		t.Error("help")
 	}
 }
+
+func TestCLICursorIDESession(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := cli(t, "demo", dir, "--n", "40", "--seed", "3"); err != nil {
+		t.Fatal(err)
+	}
+	g := []string{"--home", filepath.Join(dir, "home"), "--data", filepath.Join(dir, "vault")}
+	with := func(a ...string) []string { return append(append([]string{}, g...), a...) }
+	if out, err := cli(t, with("sync")...); err != nil {
+		t.Fatalf("sync: %v %s", err, out)
+	}
+	out, err := cli(t, with("search", "--json", "--agent", "cursor", "")...)
+	var res struct {
+		Total    int
+		Sessions []struct{ ID, Version string }
+	}
+	if err != nil || json.Unmarshal([]byte(out), &res) != nil || res.Total == 0 {
+		t.Fatalf("cursor sessions: %v %s", err, out)
+	}
+	id := res.Sessions[0].ID
+	if res.Sessions[0].Version != "Cursor IDE" {
+		t.Errorf("version %q", res.Sessions[0].Version)
+	}
+	if out, err := cli(t, with("show", id[:8])...); err != nil || !strings.Contains(out, "| Agent | cursor |") {
+		t.Fatalf("show: %v %s", err, out)
+	}
+	if out, err := cli(t, with("resume", id)...); err == nil || !strings.Contains(err.Error(), "cannot be resumed") {
+		t.Fatalf("resume of an IDE chat should explain why it cannot: %v %s", err, out)
+	}
+	if _, err := cli(t, with("restore", id)...); err == nil || !strings.Contains(err.Error(), "cannot be written back") {
+		t.Fatalf("restore of an IDE chat: %v", err)
+	}
+	if out, err := cli(t, with("doctor")...); err != nil || !strings.Contains(out, "Cursor IDE") || !strings.Contains(out, "(experimental)") {
+		t.Fatalf("doctor: %v %s", err, out)
+	}
+}

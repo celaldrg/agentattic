@@ -29,7 +29,20 @@ jobs:
         run: go test -race -count=1 ./...
       - name: build
         run: go build -o bin/agentattic ./cmd/agentattic
+      - name: cross-compile (windows, darwin, linux; amd64 and arm64)
+        if: runner.os == 'Linux'
+        run: |
+          for os in linux darwin windows; do for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go vet ./...
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -o /dev/null ./cmd/agentattic
+          done; done
+      - name: install.sh syntax
+        if: runner.os == 'Linux'
+        run: sh -n install.sh
 
+  # The whole suite passes when the Windows test binaries are cross-compiled
+  # and run under Wine, but it has not yet run on a real Windows runner, so
+  # this job stays non-blocking until it has a green history.
   windows:
     name: test (windows-latest, experimental)
     runs-on: windows-latest

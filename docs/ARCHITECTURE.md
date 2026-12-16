@@ -20,7 +20,8 @@ internal/demo         synthetic transcript generator for demos and tests
 2. **Skip cheaply.** Each file's size and mtime are compared with the catalogue. Unchanged files cost one `stat` and one indexed lookup, no writes.
 3. **Copy.** Changed files are read once. If the new content extends the vault copy, it replaces it atomically (temp file + rename). If not, the old copy is renamed to `.vN` first. The source is never written and its mtime never changes.
 4. **Index.** The adapter parses the bytes into a `model.Session`; `store.SaveSession` replaces that session's rows in one transaction. Triggers keep the external-content FTS5 table in sync.
-5. **Rescue.** After a full pass, files that were present before but were not seen are marked `source_present = 0` with a `gone_at` time. If an agent's whole root cannot be read, that agent is skipped for this step so an unmounted disk does not mark everything as gone.
+5. **Database sources.** Adapters whose sessions live in a database instead of files (Cursor IDE) also implement `Snapshotter`. The vault re-reads such a database only when it or its `-wal` file changed, opens it with `mode=ro` inside one read transaction, and receives one JSON snapshot per session. Snapshots then go through the same copy, version and index steps as files (`raw/cursor/ide/<chat>.json`). They cannot be restored into the source database.
+6. **Rescue.** After a full pass, files that were present before but were not seen are marked `source_present = 0` with a `gone_at` time. If an agent's whole root cannot be read, that agent is skipped for this step so an unmounted disk does not mark everything as gone.
 
 ## Catalogue schema
 

@@ -27,8 +27,8 @@ func TestGenerateParsesCleanly(t *testing.T) {
 			t.Error("synthetic paths only")
 		}
 	}
-	if len(agents) != 3 {
-		t.Errorf("want all three agents, got %v", agents)
+	if len(agents) != 4 {
+		t.Errorf("want all four agents, got %v", agents)
 	}
 	v, err := vault.Open(filepath.Join(dir, "vault"), home)
 	if err != nil {

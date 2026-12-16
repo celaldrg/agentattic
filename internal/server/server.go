@@ -184,7 +184,7 @@ func (s *Server) load(r *http.Request) (*store.SessionRow, []model.Message, stri
 	if err != nil {
 		return nil, nil, "", err
 	}
-	sess := &model.Session{Agent: row.Agent, ID: row.ID, Project: row.Project}
+	sess := &model.Session{Agent: row.Agent, ID: row.ID, Project: row.Project, Version: row.Version}
 	return row, msgs, agents.Resume(sess), nil
 }
 

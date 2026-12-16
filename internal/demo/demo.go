@@ -1,5 +1,5 @@
 // Package demo writes a synthetic home directory full of realistic-looking
-// Claude Code, Codex CLI and Gemini CLI transcripts. Nothing in it comes from
+// Claude Code, Codex CLI and Gemini CLI transcripts and Cursor IDE chats. Nothing in it comes from
 // a real session; it exists for screenshots, trying the UI, and tests.
 package demo
 
@@ -9,8 +9,12 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
+
+	"github.com/celaldrg/agentattic/internal/agents"
+	"github.com/celaldrg/agentattic/internal/cursorfixture"
 )
 
 type project struct {
@@ -95,9 +99,12 @@ func Generate(o Options) ([]Session, error) {
 	}
 	r := rand.New(rand.NewPCG(o.Seed, o.Seed^0x9e3779b97f4a7c15))
 	var out []Session
+	var cursorChats []cursorfixture.Composer
 	for i := 0; i < o.N; i++ {
 		agent := "claude"
 		switch x := r.IntN(100); {
+		case x >= 91:
+			agent = "cursor"
 		case x >= 82:
 			agent = "gemini"
 		case x >= 55:
@@ -123,6 +130,9 @@ func Generate(o Options) ([]Session, error) {
 			path, err = writeClaude(o.Home, id, cwd, p.branch, turns, t)
 		case "codex":
 			path, err = writeCodex(o.Home, id, cwd, p.branch, turns)
+		case "cursor":
+			cursorChats = append(cursorChats, cursorChat(id, cwd, p.branch, t.prompt, turns))
+			path = cursorDB(o.Home)
 		default:
 			path, err = writeGemini(o.Home, id, cwd, p.name, turns)
 		}
@@ -130,12 +140,60 @@ func Generate(o Options) ([]Session, error) {
 			return nil, err
 		}
 		end := turns[len(turns)-1].at
-		if err := os.Chtimes(path, end, end); err != nil {
-			return nil, err
+		if agent != "cursor" {
+			if err := os.Chtimes(path, end, end); err != nil {
+				return nil, err
+			}
 		}
 		out = append(out, Session{Agent: agent, ID: id, Path: path, Project: cwd, Updated: end, Tags: t.tags, Title: t.prompt})
 	}
+	if len(cursorChats) > 0 {
+		if err := cursorfixture.Write(cursorDB(o.Home), cursorChats); err != nil {
+			return nil, err
+		}
+	}
 	return out, nil
+}
+
+// cursorDB is where Cursor keeps IDE chats for this platform.
+func cursorDB(home string) string {
+	return filepath.Join(agents.CursorUserDir(runtime.GOOS, home, os.Getenv), "globalStorage", "state.vscdb")
+}
+
+// cursorChat converts demo turns into Cursor IDE bubbles.
+func cursorChat(id, cwd, branch, title string, ts []turn) cursorfixture.Composer {
+	c := cursorfixture.Composer{ID: id, Name: title, Cwd: cwd, Branch: branch, Created: ts[0].at, Updated: ts[len(ts)-1].at, Chunked: len(ts) > 8, ChunkSize: 6}
+	for _, x := range ts {
+		switch {
+		case x.role == "user" && x.kind == "text":
+			c.Turns = append(c.Turns, cursorfixture.Turn{User: true, Text: x.text, At: x.at})
+		case x.kind == "tool_call":
+			args, _ := json.Marshal(x.input)
+			c.Turns = append(c.Turns, cursorfixture.Turn{Tool: cursorTool(x.tool), ToolArgs: string(args), At: x.at, Model: "claude-4.5-sonnet"})
+		case x.kind == "tool_result":
+			if n := len(c.Turns); n > 0 && c.Turns[n-1].Tool != "" && c.Turns[n-1].Result == "" {
+				res, _ := json.Marshal(map[string]string{"output": x.text})
+				c.Turns[n-1].Result = string(res)
+			}
+		case x.kind == "text":
+			c.Turns = append(c.Turns, cursorfixture.Turn{Text: x.text, At: x.at, Model: "claude-4.5-sonnet"})
+		}
+	}
+	return c
+}
+
+func cursorTool(t string) string {
+	switch t {
+	case "Bash":
+		return "run_terminal_cmd"
+	case "Read":
+		return "read_file"
+	case "Edit", "Write":
+		return "edit_file"
+	case "Grep":
+		return "grep_search"
+	}
+	return strings.ToLower(t)
 }
 
 type turn struct {

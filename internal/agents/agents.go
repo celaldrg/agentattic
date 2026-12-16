@@ -79,11 +79,31 @@ func ShellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
 }
 
+// withCd prefixes cmd with a change of directory. Windows paths (drive
+// letter or UNC) get PowerShell syntax, everything else POSIX shell syntax,
+// so the command matches the machine the session was recorded on.
 func withCd(dir, cmd string) string {
 	if dir == "" {
 		return cmd
 	}
+	if IsWindowsPath(dir) {
+		return "Set-Location -LiteralPath " + PowerShellQuote(dir) + "; " + cmd
+	}
 	return "cd " + ShellQuote(dir) + " && " + cmd
+}
+
+// IsWindowsPath reports whether p looks like C:\x, C:/x or \\server\share.
+func IsWindowsPath(p string) bool {
+	if len(p) >= 3 && p[1] == ':' && (p[2] == '\\' || p[2] == '/') {
+		c := p[0] | 0x20
+		return c >= 'a' && c <= 'z'
+	}
+	return strings.HasPrefix(p, "\\\\")
+}
+
+// PowerShellQuote returns a single-quoted PowerShell literal.
+func PowerShellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
 
 func stem(p string) string {
