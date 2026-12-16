@@ -40,13 +40,9 @@ jobs:
         if: runner.os == 'Linux'
         run: sh -n install.sh
 
-  # The whole suite passes when the Windows test binaries are cross-compiled
-  # and run under Wine, but it has not yet run on a real Windows runner, so
-  # this job stays non-blocking until it has a green history.
   windows:
-    name: test (windows-latest, experimental)
+    name: test (windows-latest)
     runs-on: windows-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
