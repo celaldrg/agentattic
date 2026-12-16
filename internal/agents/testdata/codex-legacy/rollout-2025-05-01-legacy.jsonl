@@ -1,0 +1,4 @@
+{"id":"legacy-0001","timestamp":"2025-05-01T08:00:00Z","instructions":""}
+{"type":"message","role":"user","content":[{"type":"input_text","text":"Rename the package"}]}
+{"record_type":"state"}
+{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Renamed."}]}
